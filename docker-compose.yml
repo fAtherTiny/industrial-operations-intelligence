@@ -1,0 +1,17 @@
+services:
+  ioip:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: sqlite:////app/instance/ioip.db
+      SYNTHETIC_DAYS: "120"
+      SYNTHETIC_SEED: "42"
+      ENERGY_TARIFF_PER_KWH: "0.14"
+      SECRET_KEY: ${SECRET_KEY:-local-compose-demo-change-me}
+      LOG_LEVEL: INFO
+    volumes:
+      - ioip_data:/app/instance
+    restart: unless-stopped
+volumes:
+  ioip_data:
