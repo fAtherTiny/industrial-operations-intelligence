@@ -5,18 +5,22 @@ import numpy as np
 from sklearn.ensemble import IsolationForest
 
 from ..models import EnergyReading, ProductionRecord
+from .analytics import operating_day_and_shift
 
 
 def detect_anomalies(start, end, contamination=0.08, seed=42):
     days=(end-start).days+1
     if days<10: return {"model":"IsolationForest","status":"insufficient_data","anomalies":[],"observations":0,"features":["energy_kwh_per_unit","units_per_day"]}
     records=ProductionRecord.query.filter(ProductionRecord.timestamp>=datetime.combine(start,time.min),ProductionRecord.timestamp<datetime.combine(end+timedelta(days=1),time.min)).all()
-    energy=EnergyReading.query.filter(EnergyReading.timestamp>=datetime.combine(start,time.min),EnergyReading.timestamp<datetime.combine(end+timedelta(days=1),time.min)).all()
+    energy_end=datetime.combine(end+timedelta(days=1),time.min)+timedelta(hours=6)
+    energy=EnergyReading.query.filter(EnergyReading.timestamp>=datetime.combine(start,time.min),EnergyReading.timestamp<energy_end).all()
     agg={}
     for r in records:
         k=(r.timestamp.date(),r.line); x=agg.setdefault(k,{"units":0.0,"target":0.0}); x["units"]+=r.units_produced
     for r in energy:
-        k=(r.timestamp.date(),r.line); x=agg.setdefault(k,{"units":0.0,"target":0.0}); x["energy"]=x.get("energy",0)+r.energy_kwh
+        operating_day,_=operating_day_and_shift(r.timestamp)
+        if start<=operating_day<=end:
+            k=(operating_day,r.line); x=agg.setdefault(k,{"units":0.0,"target":0.0}); x["energy"]=x.get("energy",0)+r.energy_kwh
     rows=[]
     for (day,line),x in sorted(agg.items()):
         rows.append({"date":day.isoformat(),"line":line,"units":x["units"],"energy":x.get("energy",0),

@@ -11,7 +11,7 @@ IOIP is a multi-page industrial analytics demonstration for the fictional **Nort
 - Nine operational pages including executive overview, production, equipment reliability, energy, quality, maintenance, insights, data quality, and about/methodology.
 - Flask application factory and blueprints; SQLAlchemy relational models; local SQLite persistence.
 - Deterministic synthetic generator with configurable date horizon and seed; three lines, nine assets, three shifts, product catalog, targets, production, energy, quality, downtime, status events, and maintenance work orders.
-- Production attainment/variance, merged downtime intervals, energy intensity and tariff-based estimated cost, valid-inspection deviation rate, and overdue work orders.
+- Production attainment/variance, shift-aware merged downtime intervals, shift- and product-aligned energy intensity and tariff-based estimated cost, valid-inspection deviation rate, and overdue work orders.
 - Genuine scikit-learn Isolation Forest over daily line-level energy intensity and output features.
 - Rule-based findings and ML flags are distinguishable; findings include evidence, proposed actions, assumptions, and limitations.
 - Responsive HTML/CSS interface with Plotly.js charts; validated JSON endpoints; Pytest suite; CI workflow; Docker Compose with persistent volume.
@@ -135,6 +135,7 @@ Example response shape (values vary with dates and seed):
 - **Target attainment (%)** = actual output / configured target × 100. Undefined if target is zero.
 - **Production variance (units)** = actual output − target output.
 - **Energy intensity (kWh/unit)** = energy readings / produced units for selected scope; unavailable if output is zero.
+- Energy meter readings are assigned to the synthetic shift beginning at 06:00, 14:00, or 22:00; post-midnight readings belong to the previous day's night shift. Product-scoped energy matches the product logged for that line and shift.
 - **Quality deviation (%)** = valid out-of-spec inspections / valid inspections × 100. Missing measurements are excluded from valid denominator.
 - **Downtime** = event intervals clipped to selected period, merged per asset and planned/unplanned class; open-ended events are excluded and reported by data-quality checks.
 - **Estimated energy cost** = kWh × configured tariff. It is a scenario estimate, not realized savings or a real invoice.

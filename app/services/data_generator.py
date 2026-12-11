@@ -1,5 +1,4 @@
 """Deterministic fictional plant data. All timestamps are naive UTC for local demo consistency."""
-import random
 from datetime import datetime, time, timedelta, timezone
 
 import numpy as np
@@ -27,7 +26,6 @@ def generate_data(days=120, seed=42, end_date=None):
     if days < 1 or days > 730:
         raise ValueError("days must be between 1 and 730")
     rng = np.random.default_rng(seed)
-    py_rng = random.Random(seed)
     end = end_date or datetime.now(timezone.utc).date()
     start = end - timedelta(days=days-1)
     products = []

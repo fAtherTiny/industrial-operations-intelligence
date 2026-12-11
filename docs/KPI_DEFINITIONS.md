@@ -25,6 +25,7 @@
 ## Downtime
 - Formula: duration of event interval intersecting selected period; start/end clipped to period bounds and intervals merged per asset within planned/unplanned class.
 - Unit: minutes/hours.
+- Dates refer to operating days: each starts at 06:00 and ends at 06:00 the following day. Shift filters select the corresponding 06:00, 14:00, or 22:00 window.
 - Missing policy: events with no end time are excluded from duration and flagged by validation.
 - Limitation: no availability KPI is reported because full scheduled-time and event coverage are not established. MTBF/MTTR are omitted because event/repair lifecycle definitions are insufficient.
 
@@ -36,7 +37,8 @@
 ## Energy intensity
 - Formula: selected energy kWh / selected production units.
 - Unit: kWh/unit.
-- Undefined when output <= 0. Product/shift filters affect output; energy readings are filtered by line/asset/date only. When product or shift filters are used, denominator scope differs from energy scope; interpret with care.
+- Undefined when output <= 0.
+- Synthetic meter readings are assigned to the production shift beginning at 06:00, 14:00, or 22:00. Readings between midnight and 06:00 belong to the previous calendar day's night shift. Product filtering matches readings to the product logged for that line and production shift.
 
 ## Estimated energy cost
 - Formula: total kWh × `ENERGY_TARIFF_PER_KWH`.

@@ -1,3 +1,4 @@
+from flask import current_app
 from sqlalchemy import func
 
 from ..extensions import db
@@ -30,4 +31,6 @@ def quality_report():
     return {"status":"issues_found" if issues else "clean","records_examined":total,"table_counts":counts,"issue_count":len(issues),
         "issues":issues[:200],"truncated":len(issues)>200,"duplicate_check":"Database primary keys and declared unique constraints prevent duplicate IDs/targets.",
         "corrective_actions":"No raw observations are silently imputed or modified; invalid/missing values are reported and excluded where appropriate.",
-        "generation":{"synthetic":True,"generator_seed":42,"default_days":120}}
+        "generation":{"synthetic":True,
+            "configured_seed":current_app.config.get("SYNTHETIC_SEED"),
+            "configured_days":current_app.config.get("SYNTHETIC_DAYS")}}

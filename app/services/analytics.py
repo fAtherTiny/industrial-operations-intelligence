@@ -1,37 +1,74 @@
+import re
 from datetime import date, datetime, time, timedelta
 
-import numpy as np
-from sqlalchemy import func, select
-
-from ..extensions import db
 from ..models import (
     Asset,
     DowntimeEvent,
     EnergyReading,
     EquipmentStatusEvent,
     MaintenanceWorkOrder,
-    Product,
     ProductionRecord,
     ProductionTarget,
     QualityInspection,
 )
 
 
+class InvalidFilterError(ValueError):
+    """Raised when a requested analytics filter is not supported."""
+
+
+def operating_day_and_shift(timestamp):
+    """Map synthetic energy timestamps to their production day and shift."""
+    hour = timestamp.hour
+    if hour < 6:
+        return timestamp.date() - timedelta(days=1), "Night"
+    if hour < 14:
+        return timestamp.date(), "Day"
+    if hour < 22:
+        return timestamp.date(), "Evening"
+    return timestamp.date(), "Night"
+
+
+def shift_windows(start, end, shift):
+    """Return one selected production-shift window per operating day."""
+    starts = {"Day": 6, "Evening": 14, "Night": 22}
+    ends = {"Day": 14, "Evening": 22, "Night": 30}
+    windows = []
+    for day_offset in range((end-start).days+1):
+        day = start + timedelta(days=day_offset)
+        window_start = datetime.combine(day, time.min) + timedelta(hours=starts[shift])
+        window_end = datetime.combine(day, time.min) + timedelta(hours=ends[shift])
+        windows.append((window_start, window_end))
+    return windows
+
+
 def parse_filters(args):
     end_raw=args.get("end")
     start_raw=args.get("start")
+    for field, raw in (("start", start_raw), ("end", end_raw)):
+        if raw and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+            raise InvalidFilterError(f"{field} must use YYYY-MM-DD format")
     try:
         end=date.fromisoformat(end_raw) if end_raw else date.today()
         start=date.fromisoformat(start_raw) if start_raw else end-timedelta(days=29)
-    except ValueError:
-        raise ValueError("Dates must use YYYY-MM-DD format")
-    if start>end: raise ValueError("start must be on or before end")
-    if (end-start).days>730: raise ValueError("Date range cannot exceed 731 days")
+    except (OverflowError, ValueError):
+        raise InvalidFilterError("Dates must use YYYY-MM-DD format")
+    if start>end: raise InvalidFilterError("start must be on or before end")
+    if (end-start).days>730: raise InvalidFilterError("Date range cannot exceed 731 days")
+    if end == date.max:
+        raise InvalidFilterError("end must be before 9999-12-31")
     line=args.get("line") or None
-    if line and line not in ("Line A","Line B","Line C"): raise ValueError("Invalid line")
+    if line and line not in ("Line A","Line B","Line C"): raise InvalidFilterError("Invalid line")
     shift=args.get("shift") or None
-    if shift and shift not in ("Day","Evening","Night"): raise ValueError("Invalid shift")
-    return {"start":start,"end":end,"line":line,"shift":shift,"product":args.get("product") or None,"asset":args.get("asset") or None}
+    if shift and shift not in ("Day","Evening","Night"): raise InvalidFilterError("Invalid shift")
+    product=args.get("product") or None
+    if product:
+        try:
+            if int(product) < 1:
+                raise InvalidFilterError
+        except ValueError:
+            raise InvalidFilterError("product must be a positive numeric product ID")
+    return {"start":start,"end":end,"line":line,"shift":shift,"product":product,"asset":args.get("asset") or None}
 
 def _date_bounds(f):
     return datetime.combine(f["start"],time.min),datetime.combine(f["end"]+timedelta(days=1),time.min)
@@ -44,7 +81,8 @@ def production(f):
     if f["shift"]: q=q.filter_by(shift=f["shift"]); tq=tq.filter_by(shift=f["shift"])
     if f["product"]:
         try: pid=int(f["product"])
-        except ValueError: raise ValueError("product must be a numeric product ID")
+        except ValueError: raise InvalidFilterError("product must be a positive numeric product ID")
+        if pid<1: raise InvalidFilterError("product must be a positive numeric product ID")
         q=q.filter_by(product_id=pid); tq=tq.filter_by(product_id=pid)
     rows=q.all()
     target_rows=tq.all()
@@ -61,15 +99,29 @@ def production(f):
 
 def downtime(f):
     lo,hi=_date_bounds(f)
-    q=DowntimeEvent.query.filter(DowntimeEvent.start_time<hi, DowntimeEvent.end_time.isnot(None),DowntimeEvent.end_time>lo)
+    windows=shift_windows(f["start"],f["end"],f["shift"]) if f["shift"] else [
+        (lo+timedelta(hours=6),hi+timedelta(hours=6))
+    ]
+    q=DowntimeEvent.query.filter(
+        DowntimeEvent.start_time<windows[-1][1],
+        DowntimeEvent.end_time.isnot(None),
+        DowntimeEvent.end_time>windows[0][0],
+    )
     if f["line"]: q=q.join(Asset).filter(Asset.line==f["line"])
     if f["asset"]: q=q.filter(DowntimeEvent.asset_id==f["asset"])
-    events=q.all()
+    events=[]
     # Clip intervals and merge overlaps per asset, avoiding double-counting.
     intervals={}
-    for e in events:
-        a=max(e.start_time,lo); b=min(e.end_time,hi)
-        intervals.setdefault(e.asset_id,{"planned":[],"unplanned":[]})["planned" if e.planned else "unplanned"].append((a,b))
+    for e in q.all():
+        matched=False
+        for window_start,window_end in windows:
+            a=max(e.start_time,window_start); b=min(e.end_time,window_end)
+            if a>=b:
+                continue
+            matched=True
+            intervals.setdefault(e.asset_id,{"planned":[],"unplanned":[]})["planned" if e.planned else "unplanned"].append((a,b))
+        if matched:
+            events.append(e)
     totals={"planned_minutes":0.0,"unplanned_minutes":0.0}
     for parts in intervals.values():
         for kind in ("planned","unplanned"):
@@ -84,18 +136,34 @@ def downtime(f):
 
 def energy(f, tariff=0.14):
     lo,hi=_date_bounds(f)
-    q=EnergyReading.query.filter(EnergyReading.timestamp>=lo,EnergyReading.timestamp<hi)
-    if f["line"]: q=q.filter_by(line=f["line"])
-    if f["asset"]: q=q.filter_by(asset_id=f["asset"])
-    readings=q.all()
-    total=sum(r.energy_kwh for r in readings)
     p=ProductionRecord.query.filter(ProductionRecord.timestamp>=lo,ProductionRecord.timestamp<hi)
     if f["line"]: p=p.filter_by(line=f["line"])
     if f["shift"]: p=p.filter_by(shift=f["shift"])
     if f["product"]:
-        try:p=p.filter_by(product_id=int(f["product"]))
-        except ValueError:raise ValueError("product must be a numeric product ID")
-    units=sum(r.units_produced for r in p.all())
+        try: product_id=int(f["product"])
+        except ValueError: raise InvalidFilterError("product must be a positive numeric product ID")
+        if product_id<1: raise InvalidFilterError("product must be a positive numeric product ID")
+        p=p.filter_by(product_id=product_id)
+    production_rows=p.all()
+    units=sum(r.units_produced for r in production_rows)
+    product_scopes={(r.timestamp.date(),r.line,r.shift) for r in production_rows}
+    q=EnergyReading.query.filter(
+        EnergyReading.timestamp>=lo,
+        EnergyReading.timestamp<hi+timedelta(hours=6),
+    )
+    if f["line"]: q=q.filter_by(line=f["line"])
+    if f["asset"]: q=q.filter_by(asset_id=f["asset"])
+    readings=[]
+    for reading in q.all():
+        operating_day,shift=operating_day_and_shift(reading.timestamp)
+        if not f["start"]<=operating_day<=f["end"]:
+            continue
+        if f["shift"] and shift!=f["shift"]:
+            continue
+        if f["product"] and (operating_day,reading.line,shift) not in product_scopes:
+            continue
+        readings.append(reading)
+    total=sum(r.energy_kwh for r in readings)
     by_line={}
     for r in readings: by_line[r.line]=by_line.get(r.line,0)+r.energy_kwh
     return {"total_kwh":round(total,2),"units_produced":round(units,2),"intensity_kwh_per_unit":round(total/units,4) if units>0 else None,
@@ -104,12 +172,25 @@ def energy(f, tariff=0.14):
 
 def quality(f):
     lo,hi=_date_bounds(f)
-    q=QualityInspection.query.filter(QualityInspection.timestamp>=lo,QualityInspection.timestamp<hi)
+    q=QualityInspection.query.filter(
+        QualityInspection.timestamp>=lo,
+        QualityInspection.timestamp<hi+timedelta(hours=6),
+    )
     if f["line"]: q=q.filter_by(line=f["line"])
     if f["product"]:
-        try:q=q.filter_by(product_id=int(f["product"]))
-        except ValueError:raise ValueError("product must be a numeric product ID")
-    rows=q.all(); valid=[r for r in rows if r.valid and r.measured_value is not None]
+        try: product_id=int(f["product"])
+        except ValueError: raise InvalidFilterError("product must be a positive numeric product ID")
+        if product_id<1: raise InvalidFilterError("product must be a positive numeric product ID")
+        q=q.filter_by(product_id=product_id)
+    rows=[]
+    for row in q.all():
+        operating_day,shift=operating_day_and_shift(row.timestamp)
+        if not f["start"]<=operating_day<=f["end"]:
+            continue
+        if f["shift"] and shift!=f["shift"]:
+            continue
+        rows.append(row)
+    valid=[r for r in rows if r.valid and r.measured_value is not None]
     bad=[r for r in valid if r.measured_value<r.lower_spec or r.measured_value>r.upper_spec]
     by_product={}
     for r in valid:
@@ -142,8 +223,6 @@ def equipment(f):
 
 def overview(f, tariff=0.14):
     p=production(f); d=downtime(f); e=energy(f,tariff); q=quality(f); m=maintenance(f)
-    scheduled_days=(f["end"]-f["start"]).days+1
-    scheduled_minutes=scheduled_days*3*3*480
     return {"production":p,"downtime":d,"energy":e,"quality":q,"maintenance":m,"equipment":equipment(f),
         "kpis":{"production_units":p["actual_units"],"target_attainment_pct":p["attainment_pct"],
         "unplanned_downtime_hours":round(d["unplanned_minutes"]/60,2),"energy_intensity":e["intensity_kwh_per_unit"],

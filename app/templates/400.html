@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Invalid filter · IOIP{% endblock %}
+{% block content %}
+<section class="empty-state">
+  <div>!</div>
+  <h2>Check your filters</h2>
+  <p>{{ error_message }}</p>
+  <a class="btn primary" href="{{ url_for('main.dashboard') }}">Return to overview</a>
+</section>
+{% endblock %}

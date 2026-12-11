@@ -1,13 +1,27 @@
-from datetime import date, timedelta
-
 from flask import Blueprint, current_app, render_template, request
 
 from ..models import Asset, Product
-from ..services.analytics import downtime, energy, equipment, maintenance, overview, parse_filters, production, quality
+from ..services.analytics import (
+    InvalidFilterError,
+    downtime,
+    energy,
+    equipment,
+    maintenance,
+    overview,
+    parse_filters,
+    production,
+    quality,
+)
 from ..services.data_validation import quality_report
 from ..services.insights import build_insights
 
 bp=Blueprint("main",__name__)
+
+
+@bp.errorhandler(InvalidFilterError)
+def invalid_filter(error):
+    return render_template("400.html", error_message=str(error)),400
+
 
 def context():
     f=parse_filters(request.args)

@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
 
@@ -14,10 +15,9 @@ def create_app(config_object=None):
         app.config.from_mapping(config_object)
     else:
         app.config.from_object(config_object or Config)
-    Path = __import__("pathlib").Path
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
     db.init_app(app)
-    from . import models  # register metadata
+    from . import models as models  # register metadata
     register_blueprints(app)
 
     @app.errorhandler(404)

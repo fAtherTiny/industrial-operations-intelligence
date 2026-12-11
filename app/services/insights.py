@@ -1,5 +1,3 @@
-from datetime import timedelta
-
 from .analytics import downtime, energy, maintenance, production, quality
 from .anomaly_detection import detect_anomalies
 

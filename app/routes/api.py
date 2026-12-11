@@ -1,8 +1,6 @@
 from flask import Blueprint, current_app, jsonify, request
 
-from ..models import Asset, Product
 from ..services.analytics import downtime, energy, equipment, maintenance, overview, parse_filters, production, quality
-from ..services.anomaly_detection import detect_anomalies
 from ..services.data_validation import quality_report
 from ..services.insights import build_insights
 
